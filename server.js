@@ -3,8 +3,9 @@ const { Pool } = require('pg');
 const cors = require('cors');
 
 const app = express();
-app.use(cors());
+app.use(cors()); // Cho phép trình duyệt truy cập API từ nguồn khác (CORS)
 
+// Cấu hình kết nối Database DBMS-06
 const pool = new Pool({
   user: 'postgres',
   host: 'localhost',
@@ -13,43 +14,38 @@ const pool = new Pool({
   port: 5432,
 });
 
-// Route động: Lấy dữ liệu cho bất kỳ bảng nào (road, building, garbadge, bounds)
+// Route tổng quát: Lấy dữ liệu GeoJSON cho bất kỳ bảng nào
 app.get('/api/layers/:tableName', async (req, res) => {
   const { tableName } = req.params;
 
   try {
-    // Câu lệnh SQL tổng quát lấy tất cả thuộc tính và hình học
+    // Câu lệnh SQL: Chuyển đổi dữ liệu Geometry sang định dạng GeoJSON mà Leaflet hiểu được
+    // Lưu ý: Dùng dấu ngoặc kép "${tableName}" để đọc được bảng có dấu gạch ngang (-)
     const query = `
       SELECT jsonb_build_object(
         'type', 'FeatureCollection',
-        'features', jsonb_agg(
+        'features', COALESCE(jsonb_agg(
           jsonb_build_object(
             'type',       'Feature',
             'id',         gid,
             'geometry',   ST_AsGeoJSON(geom)::jsonb,
-            'properties', to_jsonb(t.*) - 'geom' -- Lấy tất cả các cột trừ cột geom
+            'properties', to_jsonb(t.*) - 'geom' -- Lấy tất cả thuộc tính trừ cột hình học
           )
-        )
+        ), '[]'::jsonb)
       ) AS geojson
-      FROM public."${tableName}" AS t; 
+      FROM public."${tableName}" AS t;
     `;
-    // Lưu ý: "${tableName}" có dấu ngoặc kép để tránh lỗi nếu tên bảng có chữ hoa hoặc ký tự đặc biệt
 
     const result = await pool.query(query);
-
-    if (!result.rows[0] || !result.rows[0].geojson) {
-      return res.json({ type: "FeatureCollection", features: [] });
-    }
-
-    res.json(result.rows[0].geojson);
+    res.json(result.rows[0].geojson); // Gửi dữ liệu về cho Frontend
   } catch (err) {
-    console.error(`Lỗi lấy dữ liệu bảng ${tableName}:`, err.message);
-    res.status(500).json({ error: `Không tìm thấy hoặc lỗi bảng: ${tableName}` });
+    console.error(`❌ Lỗi truy vấn bảng ${tableName}:`, err.message);
+    res.status(500).json({ error: "Lỗi Server hoặc không tìm thấy bảng" });
   }
 });
 
 const PORT = 3000;
 app.listen(PORT, () => {
-  console.log(`🚀 Backend tổng quát chạy tại http://localhost:${PORT}`);
-  console.log(`Sẵn sàng thử nghiệm: http://localhost:${PORT}/api/layers/road`);
+  console.log(`🚀 Backend chạy tại http://localhost:${PORT}`);
+  console.log(`Kiểm tra lớp mới: http://localhost:${PORT}/api/layers/instruction-generated`);
 });
